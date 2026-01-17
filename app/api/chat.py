@@ -1,36 +1,43 @@
+import time, logging
 from fastapi import APIRouter
-from pydantic import BaseModel
-from app.services.chain import get_qa_chain
-import logging
-import time
+
+from app.models.schemas import ChatRequest, ChatResponse
+from app.services.chain import get_chat_chain
+from app.services.query_classifier import QueryClassifier, QueryType
+from app.services.general_chat import handle_general_chat
 
 router = APIRouter()
-qa_chain = get_qa_chain()  # loaded once at startup
+classifier = QueryClassifier()
 
-class ChatRequest(BaseModel):
-    question: str
 
-@router.post("/chat")
+@router.post("/chat", response_model=ChatResponse)
 def chat(request: ChatRequest):
     start_time = time.time()
-    logging.info(f"📥 Received question: {request.question}")
+    session_id = request.session_id  # may be None
 
-    # ---- LLM + Retrieval timing ----
-    llm_start = time.time()
-    result = qa_chain.invoke({"query": request.question})
-    llm_end = time.time()
+    logging.info(
+        f"📥 Received question | "
+        f"Session={session_id or 'NEW'} | "
+        f"Question='{request.question}'"
+    )
 
-    answer = result["result"]
+    query_type = classifier.classify(request.question)
+
+    if query_type in {QueryType.GREETING, QueryType.GENERAL_CHAT}:
+        answer = handle_general_chat(request.question)
+
+        # ✅ Ensure session exists even for greetings
+        session_id, _ = get_chat_chain(session_id)
+
+    else:
+        session_id, chain = get_chat_chain(session_id)
+        result = chain.invoke({"question": request.question})
+        answer = result["answer"]
 
     total_time = time.time() - start_time
-    llm_time = llm_end - llm_start
 
-    # ---- Logs ----
-    logging.info(f"🧠 Answer generated in {llm_time:.2f} seconds")
-    logging.info(f"📤 Final Answer: {answer}")
-    logging.info(f"⏱ Total request time: {total_time:.2f} seconds")
-
-    return {
-        "answer": answer,
-        "latency_seconds": round(total_time, 2)
-    }
+    return ChatResponse(
+        answer=answer,
+        session_id=session_id,          # ✅ REQUIRED
+        latency_seconds=round(total_time, 2)
+    )
