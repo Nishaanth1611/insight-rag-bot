@@ -31,6 +31,7 @@ Response:
 ```json
 {
   "answer": "The answer to your question here",
+   "session_id":"STRING"
   "latency_seconds": "seconds"
 }
 ```
